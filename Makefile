@@ -96,7 +96,16 @@ addappointments_test: | test/output
 		--calendar $|/test_calendar.txt
 	echo "hogwash" | ./addappointments --id 1711146094.6305868 \
 		--calendar $|/test_calendar.txt
+	echo "every 7 days 3 remind 15 2026-12-27 09:00 Call home" | ./addappointments \
+		--id 1711146094.6305869 --calendar $|/test_calendar.txt
+	faketime '2027-01-01' ./addappointments --id 123.0 --calendar $|/test_calendar.txt \
+		test/repeat_intervals.txt
 	diff -q test/expected/addapointments_expected_calendar.txt test/output/test_calendar.txt
+	> $|/test_ids.txt
+	printf '%s\n' 'weekly 7 10:00 Weekly' 'every 1 day 2 09:00 Daily' | \
+		faketime -f '2027-01-01 00:00:00' ./addappointments --calendar $|/test_ids.txt
+	awk '/^ID:[0-9]+\.[0-9]+ / && !seen[$$1]++ { n++ } END { exit NR != 9 || n != 9 }' \
+		$|/test_ids.txt
 	@echo "Test of addappointments succeeded!"
 
 .PHONY: remind_test

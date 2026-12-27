@@ -1,0 +1,15 @@
+every 2 weeks 2 remind 15 00:05 Fortnightly
+every 0 days 3 10:00 Zero interval
+every 1 week 0 10:00 Zero count
+every -1 month 2 10:00 Negative interval
+every 1 day -2 10:00 Negative count
+every 1 hour 3 10:00 Invalid unit
+every 1 day 2027-01-01 10:00 Missing count
+every 1 day 3 9999-12-30 10:00 Day overflow
+every 2 months 3 9999-10-31 10:00 Month overflow
+every 1 year 2 remind 1 0001-01-01 00:00 Reminder underflow
+every 1 month 2 2027-01-31 10:00 Monthly
+every 3 months 3 2027-01-31 10:00 Quarterly
+every 2 years 3 2024-02-29 10:00 Biennial
+monthly 3 2027-01-31 10:00 Month end
+yearly 5 2024-02-29 10:00 Leap day

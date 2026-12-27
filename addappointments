@@ -21,16 +21,51 @@ import argparse
 import re
 import sys
 import time
+from calendar import monthrange
 from datetime import datetime, timedelta
 from pathlib import Path
 
 
+REPEAT_INTERVALS = {
+  "weekly": (1, "week"),
+  "biweekly": (2, "week"),
+  "monthly": (1, "month"),
+  "yearly": (1, "year")
+}
+
+
+def repeat_date(start, offset, unit):
+  if not offset:
+    return start
+  if unit == "day":
+    return start + timedelta(days=offset)
+  if unit == "week":
+    return start + timedelta(weeks=offset)
+
+  # Always use the original day, even after a shorter month or a non-leap year.
+  months = offset * 12 if unit == "year" else offset
+  years, month = divmod(start.month - 1 + months, 12)
+  year = start.year + years
+  month += 1
+  day = min(start.day, monthrange(year, month)[1])
+  return start.replace(year=year, month=month, day=day)
+
+
+def appointment_ids(prefix):
+  number = 0
+  while True:
+    if prefix:
+      yield f"{prefix}{number}"
+    else:
+      # The clock may not advance between appointments in the same batch.
+      number = max(time.time_ns(), number)
+      seconds, nanos = divmod(number, 10**9)
+      yield f"{seconds}.{nanos:09d}"
+    number += 1
+
+
 def save_appointment(calendar, appdate, remind, text, appt_id):
-  # Assigning a date implies a copy operation:
-  alarm = appdate
-  alarm = alarm - timedelta(minutes=int(remind))
-  if appt_id is None:
-    appt_id = time.time()
+  alarm = appdate - remind
   print(
     f'ID:{appt_id} {alarm.year}-{alarm.month}-{alarm.day} {alarm.hour}:{alarm.minute} '
     f'"{appdate.year}-{appdate.month}-{appdate.day} {appdate.hour}:{appdate.minute} {text}"',
@@ -39,23 +74,21 @@ def save_appointment(calendar, appdate, remind, text, appt_id):
 
 
 def main(appointments, calendar, appt_id):
+  ids = appointment_ids(appt_id)
   for appointment in appointments:
     # Parse the next line:
     appointment = appointment.strip('\n')
-    matches = re.fullmatch(r"((weekly|biweekly|monthly|yearly)\s+(\d+)\s+){0,1}"
-                           r"(remind\s+(\d+)\s+){0,1}"
-                           r"((\d{1,4})-(\d{1,2})-(\d{1,2})\s+){0,1}"
-                           r"(\d{1,2}):(\d{1,2})"
-                           r"(\s+(([\S\s])*)){0,1}",
-                           appointment)
+    matches = re.fullmatch(
+      r"(?:(?:(weekly|biweekly|monthly|yearly)|every\s+(\d+)\s+(day|week|month|year)s?)"
+      r"\s+(\d+)\s+)?"
+      r"(?:remind\s+(\d+)\s+)?"
+      r"(?:(\d{1,4})-(\d{1,2})-(\d{1,2})\s+)?"
+      r"(\d{1,2}):(\d{1,2})(?:\s+(.*))?", appointment
+    )
     if not matches:
       print(f"Ignoring appointment with invalid format: '{appointment}'. ", file=sys.stderr)
       continue
-    matches = matches.groups()
-    repeat, rep_val, remind, year, month, day, hour, minute, text = (
-      matches[1], matches[2], matches[4], matches[6], matches[7],
-      matches[8], matches[9], matches[10], matches[12]
-    )
+    repeat, interval, unit, count, remind, year, month, day, hour, minute, text = matches.groups()
 
     # Determine the appointment date:
     if year is None:
@@ -72,36 +105,30 @@ def main(appointments, calendar, appt_id):
       print(f"Ignoring appointment with invalid time: {hour}:{minute}", file=sys.stderr)
       continue
 
-    # If no reminder has been provided it defaults to 0:
-    remind = remind or 0
+    try:
+      count = int(count or 1)
+      interval = int(interval or 1)
+      if repeat:
+        interval, unit = REPEAT_INTERVALS[repeat]
+        count = max(1, count)  # The original prefixes always include the first appointment.
+      elif not interval or not count:
+        print(f"Ignoring appointment: interval and count must be positive: '{appointment}'",
+              file=sys.stderr)
+        continue
 
-    # Save the appointment and then save it again as many times as needed at the proper times:
-    this_appt_id = f"{appt_id}0" if appt_id else None
-    save_appointment(calendar, appt_date, remind, text, this_appt_id)
-    rep_val = None if not rep_val else int(rep_val)
-    if repeat == "weekly":
-      for i in range(1, rep_val):
-        appt_date = appt_date + timedelta(days=7)
-        this_appt_id = f"{appt_id}{i}" if appt_id else None
-        save_appointment(calendar, appt_date, remind, text, this_appt_id)
-    elif repeat == "biweekly":
-      for i in range(1, rep_val):
-        appt_date = appt_date + timedelta(days=14)
-        this_appt_id = f"{appt_id}{i}" if appt_id else None
-        save_appointment(calendar, appt_date, remind, text, this_appt_id)
-    elif repeat == "monthly":
-      for i in range(1, rep_val):
-        appt_date = appt_date.replace(
-          month=appt_date.month+1 if appt_date.month != 12 else 1,
-          year=appt_date.year+1 if appt_date.month == 12 else appt_date.year
-        )
-        this_appt_id = f"{appt_id}{i}" if appt_id else None
-        save_appointment(calendar, appt_date, remind, text, this_appt_id)
-    elif repeat == "yearly":
-      for i in range(1, rep_val):
-        appt_date = appt_date.replace(year=appt_date.year+1)
-        this_appt_id = f"{appt_id}{i}" if appt_id else None
-        save_appointment(calendar, appt_date, remind, text, this_appt_id)
+      # Check both ends before writing any part of the series.
+      remind = timedelta(minutes=int(remind or 0))
+      if remind > appt_date - datetime.min:
+        raise OverflowError
+      repeat_date(appt_date, (count - 1) * interval, unit)
+    except (ValueError, OverflowError):
+      print(f"Ignoring appointment outside the supported date range: '{appointment}'",
+            file=sys.stderr)
+      continue
+
+    for i in range(count):
+      date = repeat_date(appt_date, i * interval, unit)
+      save_appointment(calendar, date, remind, text, next(ids))
 
     print("OK")
 
@@ -112,14 +139,19 @@ if __name__ == "__main__":
     description=(
       """Simple reminder calendar -- addappointments
 
-      Adds the contents of APPOINTMENTS, which contains events specified in the format:
+      Add one appointment per line to CALENDAR:
 
-          <weekly|biweekly|monthly|yearly> <N>] [remind <M>] [yyyy-mm-dd] HH:mm [<text>]
+          [REPEAT] [remind <M>] [yyyy-mm-dd] HH:mm [<text>]
 
-          where N indicates how often to repeat the reminder, and M is the number of
-          minutes before the reminder is due to notify the user of it,
+      REPEAT can be either:
+          <weekly|biweekly|monthly|yearly> <count>
+          every <N> <days|weeks|months|years> <count>
 
-      to the given CALENDAR.
+      N is the interval (e.g. every 1 week). The count includes the first appointment.
+      Both must be positive integers. Omit the date to start today.
+      Use remind <M> to be notified M minutes before each appointment.
+
+      Example: every 7 days 3 remind 15 2026-12-27 09:00 Call home
       """
     )
   )
@@ -131,13 +163,13 @@ if __name__ == "__main__":
   )
   parser.add_argument(
     '--id',
-    help='use the given ID to identify new events instead of generating IDs randomly'
+    help='append 0, 1, ... to ID for each appointment saved in this run, across all lines'
   )
   parser.add_argument(
     'APPOINTMENTS',
     nargs='?',
     type=argparse.FileType('r'),
-    help=('the file from which the appointments are read, or STDIN if ommitted')
+    help=('the file from which the appointments are read, or STDIN if omitted')
   )
   args = parser.parse_args()
   appointments = args.APPOINTMENTS or sys.stdin

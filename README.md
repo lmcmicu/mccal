@@ -147,29 +147,54 @@ calendar file. This can be accomplished either by providing a file,
 `APPOINTMENTS`, as an argument to `addappointments`, or by instructing
 `addappointments` to read in the entries from STDIN.
 
+For example, to schedule three calls seven days apart, each with a reminder
+15 minutes in advance:
+
+```
+$ echo "every 7 days 3 remind 15 2026-12-27 09:00 Call home" | addappointments
+OK
+```
+
+The first call counts towards the total, so the calls are on December 27,
+January 3 and January 10. You can also use singular units, e.g. `every 1 week 3`
+is equivalent to `weekly 3`.
+
+Monthly and yearly repeats keep the original day whenever possible. For
+example, `every 1 month 3` starting on January 31, 2027 gives January 31,
+February 28 and March 31. A yearly appointment on February 29 falls on
+February 28 in non-leap years and returns to February 29 in leap years.
+
+With `--id 123.0`, two lines scheduling two appointments each get IDs
+`123.00`, `123.01`, `123.02` and `123.03`. Skipped lines use no IDs.
+Numbering starts over on each invocation, so use a different prefix next time.
+
 ```
 $ addappointments --help
 usage: addappointments [-h] [--calendar FILE] [--id ID] [APPOINTMENTS]
 
 Simple reminder calendar -- addappointments
 
-      Adds the contents of APPOINTMENTS, which contains events specified in the format:
+      Add one appointment per line to CALENDAR:
 
-          [<weekly|biweekly|monthly|yearly> <N>] [remind <M>] [yyyy-mm-dd] HH:mm [<text>]
+          [REPEAT] [remind <M>] [yyyy-mm-dd] HH:mm [<text>]
 
-          where N indicates how often to repeat the reminder, and M is the number of
-          minutes before the reminder is due to notify the user of it,
+      REPEAT can be either:
+          <weekly|biweekly|monthly|yearly> <count>
+          every <N> <days|weeks|months|years> <count>
 
-      to the given CALENDAR.
-      
+      N is the interval (e.g. every 1 week). The count includes the first appointment.
+      Both must be positive integers. Omit the date to start today.
+      Use remind <M> to be notified M minutes before each appointment.
+
+      Example: every 7 days 3 remind 15 2026-12-27 09:00 Call home
 
 positional arguments:
-  APPOINTMENTS     the file from which the appointments are read, or STDIN if ommitted
+  APPOINTMENTS     the file from which the appointments are read, or STDIN if omitted
 
 options:
   -h, --help       show this help message and exit
   --calendar FILE  use the given calendar file instead of '~/.mycalendar.txt'
-  --id ID          use the given ID to identify new events instead of generating IDs randomly
+  --id ID          append 0, 1, ... to ID for each appointment saved in this run, across all lines
 ```
 
 ### `viewcal`
